@@ -329,6 +329,38 @@ if __name__ == "__main__":
 
 ---
 
+## Component 5 — Query Pipeline
+
+### File location
+`~/Projects/arabic-rag/scripts/query.py`
+
+### What it does
+Runs the full RAG query flow end to end: embeds a user's Arabic question, retrieves the most relevant chunks from `pdpl_documents`, builds a grounded prompt, and sends it to ALLaM (via llama-server) to generate an answer.
+
+### Pipeline steps
+1. `embed_query` — embeds the question with the required `query:` prefix using `multilingual-e5-large`
+2. `retrieve_chunks` — runs a cosine similarity search (`<=>` operator) against pgvector, returning the top `TOP_K` chunks with `content`, `source_file`, `chunk_index`, and `similarity`
+3. `build_prompt` — assembles an Arabic system prompt instructing the model to answer only from the retrieved chunks, and to reply with "لا تتوفر هذه المعلومات في الوثائق المتاحة" if the answer isn't present
+4. `ask_allam` — POSTs the prompt to the local llama-server OpenAI-compatible endpoint and extracts the generated answer
+5. `query` — orchestrates steps 1–4 for a single question and returns `{"question", "chunks", "answer"}`
+
+### Config
+| Setting | Value |
+|---|---|
+| Embedding model | `intfloat/multilingual-e5-large` |
+| LLM endpoint | `http://localhost:8080/v1/chat/completions` |
+| Top-K chunks retrieved | 3 |
+
+### Running it
+
+```bash
+python scripts/query.py
+```
+
+`main()` loads the embedding model once and runs `query()` over a fixed list of test PDPL questions, printing retrieved chunks and generated answers for each.
+
+---
+
 ## Current State
 
 ### What's working
@@ -337,9 +369,9 @@ if __name__ == "__main__":
 - ✅ pgvector database set up with HNSW index
 - ✅ 81 Arabic PDPL chunks ingested, cleaned, and embedded
 - ✅ End-to-end ingestion pipeline complete
+- ✅ Query script — embed question → pgvector search → ALLaM generation
 
 ### What's next
-- ⏳ Query script — embed question → pgvector search → ALLaM generation
 - ⏳ FastAPI wrapper around ALLaM + embedding
 - ⏳ NestJS service calling the Python API
 - ⏳ Eval harness — measure retrieval accuracy and hallucination rate
@@ -354,7 +386,8 @@ arabic-rag/
 ├── documents/
 │   └── PersonalDataProtectionLaw.pdf
 ├── scripts/
-│   └── ingest.py
+│   ├── ingest.py
+│   └── query.py
 └── .venv/
 ```
 
