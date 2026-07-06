@@ -3,6 +3,7 @@ import unicodedata  # normalizes Arabic Unicode presentation forms
 
 import fitz  # pymupdf; extracts text from PDF files
 import numpy as np  # numerical arrays, used for embedding vectors
+import pdfplumber
 import psycopg2  # PostgreSQL driver, used to store chunks/embeddings in pgvector
 from langchain_text_splitters import (
     RecursiveCharacterTextSplitter,  # splits text into overlapping chunks
@@ -12,7 +13,7 @@ from sentence_transformers import (
 )
 
 # ── Config ──────────────────────────────────────────────
-PDF_PATH = "../documents/qwaGuide.pdf"
+PDF_PATH = "../documents/GoldenIqama.pdf"
 DB_CONFIG = {
     "dbname": "arabic_rag_qwa",
     "user": "macbook",
@@ -20,21 +21,37 @@ DB_CONFIG = {
     "host": "localhost",
     "port": 5432,
 }
-CHUNK_SIZE = 1000  # was 500
-CHUNK_OVERLAP = 100  # was 50
+CHUNK_SIZE = 500  # back to 500 — this doc is proper prose, smaller chunks work better
+CHUNK_OVERLAP = 50
 EMBED_MODEL = "intfloat/multilingual-e5-large"
 # ────────────────────────────────────────────────────────
 
 
 def extract_text(pdf_path: str) -> str:
-    """Extract all text from the PDF."""
     print(f"📄 Extracting text from {pdf_path}...")
-    doc = fitz.open(pdf_path)
     text = ""
-    for page in doc:
-        text += page.get_text()
-    print(f"✅ Extracted {len(text)} characters from {len(doc)} pages")
+    with pdfplumber.open(pdf_path) as pdf:
+        for page in pdf.pages:
+            page_text = page.extract_text()
+            if page_text:
+                text += page_text + "\n"
+    print(f"✅ Extracted {len(text)} characters from {len(pdf.pages)} pages")
     return text
+
+
+def fix_rtl_text(text: str) -> str:
+    """Fix reversed Arabic text from RTL PDFs."""
+    fixed_lines = []
+    for line in text.split("\n"):
+        words = line.split()
+        if not words:
+            fixed_lines.append("")
+            continue
+        # Reverse characters in each word, then reverse word order
+        fixed_words = [w[::-1] for w in words]
+        fixed_line = " ".join(reversed(fixed_words))
+        fixed_lines.append(fixed_line)
+    return "\n".join(fixed_lines)
 
 
 def clean_text(text: str) -> str:
@@ -82,12 +99,14 @@ def store_in_db(chunks: list[str], embeddings: list, source_file: str):
     cur = conn.cursor()
 
     # Clear existing data from this source file
-    cur.execute("DELETE FROM qwa_documents WHERE source_file = %s", (source_file,))
+    cur.execute(
+        "DELETE FROM goldeniqama_documents WHERE source_file = %s", (source_file,)
+    )
 
     for i, (chunk, embedding) in enumerate(zip(chunks, embeddings)):
         cur.execute(
             """
-            INSERT INTO qwa_documents 
+            INSERT INTO goldeniqama_documents 
                 (content, embedding, source_file, chunk_index)
             VALUES (%s, %s, %s, %s)
             """,
@@ -105,6 +124,8 @@ def main():
 
     # Step 1 — Extract
     text = extract_text(PDF_PATH)
+
+    text = fix_rtl_text(text)  # ← add this line
 
     # Step 1b — Clean  ← ADD THIS
     text = clean_text(text)
